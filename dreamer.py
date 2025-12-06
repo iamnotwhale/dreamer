@@ -9,10 +9,11 @@ import time
 
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 os.environ['MUJOCO_GL'] = 'egl'
+os.environ['TF_CUDNN_USE_AUTOTUNE'] = '0'
 
 import numpy as np
 import tensorflow as tf
-from tensorflow.keras.mixed_precision import experimental as prec
+from tensorflow.keras import mixed_precision as prec
 
 tf.get_logger().setLevel('ERROR')
 
@@ -24,6 +25,18 @@ import models
 import tools
 import wrappers
 
+print(f'GPU devices: {tf.config.experimental.list_physical_devices("GPU")}')
+# 1. GPU 메모리 동적 할당 (Segfault 방지 핵심 코드)
+gpus = tf.config.experimental.list_physical_devices('GPU')
+if gpus:
+    try:
+        for gpu in gpus:
+            tf.config.experimental.set_memory_growth(gpu, True)
+    except RuntimeError as e:
+        print(e)
+
+# 2. XLA 가속기 끄기 (A6000에서 구버전 TF 충돌 방지용)
+tf.config.optimizer.set_jit(False)
 
 def define_config():
   config = tools.AttrDict()
@@ -152,7 +165,7 @@ class Dreamer(tools.Module):
 
   @tf.function()
   def train(self, data, log_images=False):
-    self._strategy.experimental_run_v2(self._train, args=(data, log_images))
+    self._strategy.run(self._train, args=(data, log_images))
 
   def _train(self, data, log_images):
     with tf.GradientTape() as model_tape:
@@ -403,7 +416,7 @@ def main(config):
       tf.config.experimental.set_memory_growth(gpu, True)
   assert config.precision in (16, 32), config.precision
   if config.precision == 16:
-    prec.set_policy(prec.Policy('mixed_float16'))
+    prec.set_global_policy('mixed_float16')
   config.steps = int(config.steps)
   config.logdir.mkdir(parents=True, exist_ok=True)
   print('Logdir', config.logdir)

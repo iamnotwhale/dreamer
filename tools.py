@@ -10,9 +10,10 @@ import numpy as np
 import tensorflow as tf
 import tensorflow.compat.v1 as tf1
 import tensorflow_probability as tfp
-from tensorflow.keras.mixed_precision import experimental as prec
+from tensorflow.keras import mixed_precision as prec
 from tensorflow_probability import distributions as tfd
 
+import imageio
 
 class AttrDict(dict):
 
@@ -78,23 +79,32 @@ def video_summary(name, video, step=None, fps=20):
     tf.summary.image(name + '/grid', frames, step)
 
 
+# def encode_gif(frames, fps):
+#   from subprocess import Popen, PIPE
+#   h, w, c = frames[0].shape
+#   pxfmt = {1: 'gray', 3: 'rgb24'}[c]
+#   cmd = ' '.join([
+#       f'ffmpeg -y -f rawvideo -vcodec rawvideo',
+#       f'-r {fps:.02f} -s {w}x{h} -pix_fmt {pxfmt} -i - -filter_complex',
+#       f'[0:v]split[x][z];[z]palettegen[y];[x]fifo[x];[x][y]paletteuse',
+#       f'-r {fps:.02f} -f gif -'])
+#   proc = Popen(cmd.split(' '), stdin=PIPE, stdout=PIPE, stderr=PIPE)
+#   for image in frames:
+#     proc.stdin.write(image.tostring())
+#   out, err = proc.communicate()
+#   if proc.returncode:
+#     raise IOError('\n'.join([' '.join(cmd), err.decode('utf8')]))
+#   del proc
+#   return out
 def encode_gif(frames, fps):
-  from subprocess import Popen, PIPE
-  h, w, c = frames[0].shape
-  pxfmt = {1: 'gray', 3: 'rgb24'}[c]
-  cmd = ' '.join([
-      f'ffmpeg -y -f rawvideo -vcodec rawvideo',
-      f'-r {fps:.02f} -s {w}x{h} -pix_fmt {pxfmt} -i - -filter_complex',
-      f'[0:v]split[x][z];[z]palettegen[y];[x]fifo[x];[x][y]paletteuse',
-      f'-r {fps:.02f} -f gif -'])
-  proc = Popen(cmd.split(' '), stdin=PIPE, stdout=PIPE, stderr=PIPE)
-  for image in frames:
-    proc.stdin.write(image.tostring())
-  out, err = proc.communicate()
-  if proc.returncode:
-    raise IOError('\n'.join([' '.join(cmd), err.decode('utf8')]))
-  del proc
-  return out
+    # 만약 frames가 0~1 사이 소수점(float)이라면 0~255 정수(uint8)로 변환
+    if frames.dtype != np.uint8:
+        frames = (frames * 255).clip(0, 255).astype(np.uint8)
+
+    # 메모리 상에서 바로 GIF를 만듭니다 (파이프 안 씀 -> 에러 안 남)
+    with io.BytesIO() as bio:
+        imageio.mimsave(bio, frames, format='gif', fps=fps, loop=0)
+        return bio.getvalue()
 
 
 def simulate(agent, envs, steps=0, episodes=0, state=None):
@@ -347,7 +357,7 @@ class Adam(tf.Module):
     self._wd = wd
     self._wdpattern = wdpattern
     self._opt = tf.optimizers.Adam(lr)
-    self._opt = prec.LossScaleOptimizer(self._opt, 'dynamic')
+    self._opt = prec.LossScaleOptimizer(self._opt, dynamic=True)
     self._variables = None
 
   @property
